@@ -1,0 +1,25 @@
+name: zz
+on: {push: {branches: ['ci-**']}}
+permissions: {contents: read}
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    name: ${{matrix.n}}
+    strategy: {fail-fast: false, matrix: {n: [with, without]}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 5}
+      - uses: actions/cache@v4
+        with: {path: ~/.cache/ccache, key: "cc-${{matrix.n}}-${{github.sha}}", restore-keys: "cc-"}
+      - run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq ccache ninja-build bison flex libxml2-utils graphviz texlive-binaries perl ghostscript >/dev/null 2>&1
+          [ ${{matrix.n}} = without ] && git checkout -q HEAD~3 -- src
+          echo "TRY src diff $(git diff --stat HEAD -- src | tail -1)"
+          cmake -G Ninja -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache >/dev/null && ninja -C b > b.log 2>&1 || { grep -A5 error b.log | head -30; exit 1; }
+          set +e
+          mkdir /tmp/b; cp zz/brief.h /tmp/b; (cd /tmp/b; printf 'INPUT=brief.h\nQUIET=YES\nHTML_FILE_EXTENSION=.xhtml\nGENERATE_LATEX=NO\n' > D; ~+/x 2>/dev/null; $GITHUB_WORKSPACE/b/bin/doxygen D >/dev/null 2>&1; xmllint --noout --nonet html/brief_8h.xhtml 2>&1 | grep -v DTD | head -8 | sed 's/^/TRY BRIEF /')
+          cd testing; mkdir -p ../o; cp -r . /tmp/t2
+          python3 runtests.py --doxygen ../b/bin/doxygen --id 186 --updateref > /dev/null 2>&1; cat 186/*.xml > ../ref.xml
+          python3 runtests.py --doxygen ../b/bin/doxygen --all --xml --xmlxsd --xhtml > ../t.log 2>&1; echo "TRY tests exit $?"; grep -E "^not ok|parser error" ../t.log | head -20 | sed 's/^/TRY /'; grep -c "^ok" ../t.log | sed 's/^/TRY ok /'
+      - uses: actions/upload-artifact@v4
+        with: {name: "ref-${{matrix.n}}", path: ref.xml}
